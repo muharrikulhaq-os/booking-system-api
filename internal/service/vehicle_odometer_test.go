@@ -86,7 +86,9 @@ func TestCorrectOdometer_Rejected(t *testing.T) {
 		req     CorrectOdometerRequest
 		wantMsg string
 	}{
-		{"di bawah bacaan sah", CorrectOdometerRequest{Odometer: 12399, Reason: "koreksi"}, "tidak boleh kurang dari 12400 km"},
+		// Di bawah bacaan sah kini BOLEH (titik hitung BBM dipindah, butuh
+		// transaksi DB) - diuji end-to-end di tests/skenario (VH-ODO).
+		{"negatif", CorrectOdometerRequest{Odometer: -1, Reason: "koreksi"}, "tidak boleh negatif"},
 		{"sama dengan sekarang", CorrectOdometerRequest{Odometer: 13000, Reason: "koreksi"}, "sama dengan catatan"},
 		{"alasan kosong", CorrectOdometerRequest{Odometer: 14000, Reason: "   "}, "alasan koreksi wajib"},
 	}

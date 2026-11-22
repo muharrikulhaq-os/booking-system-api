@@ -96,6 +96,17 @@ func (q *Queries) SetVehicleOdometerExact(ctx context.Context, vehicleID, odomet
 	return err
 }
 
+// LowerVehicleOdometerRefs: setelah koreksi odometer TURUN, odometer awal BBM
+// dan odometer servis terakhir tidak boleh melebihi odometer baru.
+func (q *Queries) LowerVehicleOdometerRefs(ctx context.Context, vehicleID, odometer int32) error {
+	_, err := q.db.ExecContext(ctx, `
+		UPDATE vehicles
+		SET "fuelBaselineOdometer"    = LEAST(COALESCE("fuelBaselineOdometer", $2), $2),
+		    "lastMaintenanceOdometer" = LEAST("lastMaintenanceOdometer", $2)
+		WHERE id = $1`, vehicleID, odometer)
+	return err
+}
+
 // MaxVehicleOdometerReading: bacaan odometer sah tertinggi kendaraan dari
 // semua sumber faktual (catatan BBM yang tidak dibatalkan, titik saldo,
 // awal/akhir trip, maintenance), tanpa catatan BBM excludeExpenseID.

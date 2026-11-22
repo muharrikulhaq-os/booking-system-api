@@ -254,4 +254,32 @@ export async function runBatch5() {
       `Non-SPD 15 mnt, mulai 60 mnt lebih awal → ${early.status} ("${early.msg}"); diubah 90 mnt → ${ok.status}; ` +
       `nilai -5 → ${bad.status}; satuan tetap "${unit}"`);
   });
+
+  await scenario('VH-ODO', async () => {
+    // Koreksi odometer TURUN di bawah bacaan sah (mis. setelah pembersihan
+    // data uji): boleh, titik hitung saldo BBM ikut dipindah, saldo tetap,
+    // dan pengisian BBM berikutnya dihitung dari angka baru.
+    const d = await newDriver('DRVODO'); const v = await newVehicle({ odometer: 10000 });
+    await api('PUT', `/fuel-balances/${v.id}/profile`, { token: A(), body: { kmPerLiter: 10, tankCapacityLiter: 45 } });
+    const fill = (odometer) => api('POST', '/fuel-expenses', { token: d.token,
+      form: { vehicleId: v.id, fuelTypeId: 1, liter: 10, odometer, proofPhoto: fakePhoto() } });
+    const f1 = await fill(10500);
+    const lastBal = () => Number(sqlInt(`select ("balanceAfter"*100)::int from fuel_ledger where "vehicleId"=${v.id} order by id desc limit 1`)) / 100;
+    const bal1 = lastBal();
+    const floor = (await api('GET', `/vehicles/${v.id}/odometer-floor`, { token: A() })).data?.minOdometer;
+    const empty = await api('PATCH', `/vehicles/${v.id}/odometer`, { token: A(), body: { odometer: 9000, reason: '' } });
+    const c = await api('PATCH', `/vehicles/${v.id}/odometer`, { token: A(), body: { odometer: 9000, reason: 'odometer dicek fisik di pool' } });
+    const cur = sqlInt(`select "currentOdometer" from vehicles where id=${v.id}`);
+    const adj = sqlInt(`select count(*) from fuel_ledger where "vehicleId"=${v.id} and "entryType"='ADJUSTMENT' and odometer=9000 and accrued=0 and debit=0`);
+    const bal2 = lastBal();
+    const f2 = await fill(9100);
+    const dist = sqlInt(`select "distanceKm" from fuel_ledger where "vehicleId"=${v.id} order by id desc limit 1`);
+    const drvCorrect = await api('PATCH', `/vehicles/${v.id}/odometer`, { token: d.token, body: { odometer: 8000, reason: 'coba' } });
+    check('VH-ODO', ok2(f1) && floor === 10500 && empty.status === 400 && ok2(c) && cur === 9000 && adj === 1
+      && bal2 === bal1 && ok2(f2) && dist === 100 && drvCorrect.status === 403,
+      `Isi BBM @10500 (saldo ${bal1}); batas lama ${floor}; tanpa alasan → ${empty.status}; koreksi turun ke 9000 → ${c.status}, ` +
+      `odometer ${cur}, baris penyesuaian ${adj}, saldo tetap ${bal2}; isi BBM @9100 → ${f2.status} (jarak ${dist} km); supir koreksi → ${drvCorrect.status}`,
+      `Koreksi turun: f1=${f1.status} "${f1.msg ?? ''}", batas=${floor}, alasan kosong=${empty.status}, koreksi=${c.status} "${c.msg ?? ''}", ` +
+      `odometer=${cur}, ADJUSTMENT=${adj}, saldo ${bal1}→${bal2}, isi @9100=${f2.status} "${f2.msg ?? ''}", jarak=${dist}, supir=${drvCorrect.status}`);
+  });
 }

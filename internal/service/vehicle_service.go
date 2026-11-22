@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -12,11 +13,12 @@ import (
 
 type VehicleService struct {
 	q       repository.ExtendedQuerier
+	db      *sql.DB // transaksi koreksi odometer turun (buku saldo BBM)
 	publish Publisher
 }
 
 func NewVehicleService(db *sql.DB) *VehicleService {
-	return &VehicleService{q: repository.New(db)}
+	return &VehicleService{q: repository.New(db), db: db}
 }
 
 type CreateVehicleRequest struct {
@@ -245,7 +247,7 @@ func (s *VehicleService) Update(ctx context.Context, id int32, req UpdateVehicle
 	// sini (bukan diam-diam di-clamp) supaya adminnya tahu ada yang salah.
 	if req.CurrentOdometer < v.CurrentOdometer {
 		return nil, util.NewError(400,
-			fmt.Sprintf("odometer tidak boleh kurang dari catatan saat ini (%d km)", v.CurrentOdometer),
+			fmt.Sprintf("odometer tidak boleh kurang dari catatan saat ini (%d km) - untuk menurunkan, gunakan Koreksi Odometer", v.CurrentOdometer),
 			util.ErrBadRequest)
 	}
 	own, ownVendor, contract, hasOwn, err := s.resolveOwnership(ctx, req.VehicleOwnershipInput)
@@ -293,11 +295,16 @@ func (s *VehicleService) OdometerFloor(ctx context.Context, id int32) (map[strin
 	return map[string]any{"currentOdometer": v.CurrentOdometer, "minOdometer": floor}, nil
 }
 
-// CorrectOdometer mengoreksi odometer kendaraan — boleh naik atau turun,
-// tetapi tidak di bawah bacaan sah yang sudah tercatat (BBM, voucher, trip,
-// maintenance, buku saldo): turun lebih jauh membuat jarak tempuh untuk hak
-// BBM berikutnya negatif. Salah ketik pada catatan BBM itu sendiri dikoreksi
-// lewat Batalkan catatan BBM ("odometer salah ketik"), bukan di sini.
+// CorrectOdometer mengoreksi odometer kendaraan — boleh naik atau turun.
+//
+// Turun di bawah bacaan sah yang sudah tercatat (BBM, voucher, trip,
+// maintenance, buku saldo) juga boleh (keputusan pemilik produk 2026-11-22:
+// mis. setelah pembersihan data uji, atau odometer dicek fisik di pool).
+// Supaya hak BBM berikutnya tidak dihitung dari jarak negatif, koreksi turun
+// sekaligus memindahkan titik hitung: odometer awal BBM & odometer servis
+// terakhir dipotong ke angka baru, dan buku saldo mendapat baris ADJUSTMENT
+// (hak 0, keluar 0 → saldo TIDAK berubah) dengan odometer baru sebagai titik
+// hitung. Semua dalam satu transaksi.
 func (s *VehicleService) CorrectOdometer(ctx context.Context, id int32, req CorrectOdometerRequest, actor AuditActor) (map[string]any, error) {
 	v, err := s.q.GetVehicleByID(ctx, id)
 	if err != nil {
@@ -314,18 +321,66 @@ func (s *VehicleService) CorrectOdometer(ctx context.Context, id int32, req Corr
 	if err != nil {
 		return nil, err
 	}
-	if req.Odometer < floor {
-		return nil, util.NewError(400,
-			fmt.Sprintf("odometer tidak boleh kurang dari %d km - bacaan sah terakhir yang tercatat (BBM, perjalanan, atau maintenance)", floor),
-			util.ErrBadRequest)
+	if req.Odometer < 0 {
+		return nil, util.NewError(400, "odometer tidak boleh negatif", util.ErrBadRequest)
 	}
-	if err := s.q.SetVehicleOdometerExact(ctx, id, req.Odometer); err != nil {
+	note := ""
+	if req.Odometer < floor {
+		if err := s.lowerOdometerBelowReadings(ctx, id, req.Odometer, actor, reason); err != nil {
+			return nil, err
+		}
+		note = fmt.Sprintf(" (di bawah bacaan terakhir %d km - titik hitung saldo BBM dipindah)", floor)
+	} else if err := s.q.SetVehicleOdometerExact(ctx, id, req.Odometer); err != nil {
 		return nil, err
 	}
 	logAudit(ctx, s.q, actor, "UPDATE", "Vehicle", id,
-		fmt.Sprintf("Koreksi odometer %s (%s): %d → %d km. Alasan: %s",
-			v.ResourceName, v.PlateNumber, v.CurrentOdometer, req.Odometer, reason))
+		fmt.Sprintf("Koreksi odometer %s (%s): %d → %d km%s. Alasan: %s",
+			v.ResourceName, v.PlateNumber, v.CurrentOdometer, req.Odometer, note, reason))
 	return s.GetByID(ctx, id)
+}
+
+// lowerOdometerBelowReadings: koreksi odometer TURUN di bawah bacaan sah.
+// Lihat CorrectOdometer.
+func (s *VehicleService) lowerOdometerBelowReadings(ctx context.Context, id, odometer int32, actor AuditActor, reason string) error {
+	if s.db == nil {
+		return errors.New("koreksi odometer turun membutuhkan koneksi database")
+	}
+	return withTx(ctx, s.db, func(q *repository.Queries) error {
+		p, err := q.LockVehicleFuelProfile(ctx, id)
+		if err != nil {
+			return util.ErrNotFound
+		}
+		if err := q.SetVehicleOdometerExact(ctx, id, odometer); err != nil {
+			return err
+		}
+		if err := q.LowerVehicleOdometerRefs(ctx, id, odometer); err != nil {
+			return err
+		}
+		zero := 0.0
+		for _, energy := range energiesFor(p.EnergyType) {
+			cp, err := q.GetLastFuelCheckpoint(ctx, id, energy)
+			if err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					continue
+				}
+				return err
+			}
+			if !cp.Odometer.Valid || cp.Odometer.Int32 <= odometer {
+				continue
+			}
+			if _, err := appendLedger(ctx, q, p, energy, ledgerEvent{
+				EntryType:   ledgerAdjustment,
+				Odometer:    sql.NullInt32{Int32: odometer, Valid: true},
+				Accrued:     &zero,
+				CreatedByID: actor.UserID,
+				Note: fmt.Sprintf("Koreksi odometer turun %d → %d km (titik hitung dipindah, saldo tetap). Alasan: %s",
+					cp.Odometer.Int32, odometer, reason),
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func (s *VehicleService) UpdateStatus(ctx context.Context, id int32, status string, actor AuditActor) (map[string]any, error) {
