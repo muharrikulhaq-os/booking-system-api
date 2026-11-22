@@ -255,7 +255,10 @@ func (h *UserHandler) UploadMyPhoto(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, err.Error())
 	}
 	userID := int32(middleware.GetUserID(c))
-	data, err := h.svc.UpdateProfilePhoto(c.Context(), userID, savedPath)
+	// Disimpan sebagai URL publik "/uploads/..." seperti foto lain. Dulu
+	// tersimpan path mentah "profile/..." sehingga web & mobile membentuk URL
+	// gambar yang salah dan foto profil tidak pernah tampil.
+	data, err := h.svc.UpdateProfilePhoto(c.Context(), userID, "/uploads/"+savedPath)
 	if err != nil {
 		util.DeleteUploadedFile(savedPath)
 		return err
@@ -284,7 +287,7 @@ func (h *UserHandler) UploadUserPhoto(c *fiber.Ctx) error {
 	if saveErr != nil {
 		return fiber.NewError(fiber.StatusBadRequest, saveErr.Error())
 	}
-	data, err := h.svc.UpdateProfilePhoto(c.Context(), id, savedPath)
+	data, err := h.svc.UpdateProfilePhoto(c.Context(), id, "/uploads/"+savedPath)
 	if err != nil {
 		util.DeleteUploadedFile(savedPath)
 		return err
