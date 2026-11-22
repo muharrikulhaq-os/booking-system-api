@@ -1483,13 +1483,8 @@ func (s *BookingService) RateDriver(ctx context.Context, bookingID int32, req Ra
 	// "Rating Diberikan" yang sebelumnya tidak pernah terpakai).
 	logAudit(ctx, s.q, actor, "RATE_DRIVER", "Booking", bookingID,
 		"Supir dinilai "+itoa(int32(req.Rating))+" bintang")
-	// Notifikasi: supir menerima penilaian.
-	if s.notif != nil {
-		if drv, derr := s.q.GetDriverByID(ctx, b.AssignedDriverId.Int32); derr == nil {
-			s.notif.Notify(drv.UserId, "DRIVER_RATED", "Penilaian diterima",
-				"Anda menerima rating "+itoa(int32(req.Rating))+" bintang", map[string]any{"bookingId": bookingID})
-		}
-	}
+	// Supir sengaja TIDAK diberi notifikasi: nilai rating hanya boleh dilihat
+	// admin & pemberinya (lihat canViewRating).
 	return map[string]any{
 		"id":        r.ID,
 		"bookingId": r.BookingId,
@@ -1552,10 +1547,33 @@ func (s *BookingService) GetPendingDriverRatings(ctx context.Context, userID int
 	return out, nil
 }
 
+// canViewRating: nilai rating (bintang & ulasan) hanya boleh dilihat ADMIN dan
+// pemberinya. Yang boleh memberi rating hanya pemilik booking, jadi pemilik
+// booking = pemberi rating. Supir, penjaga ruangan, dan penumpang lain tidak
+// boleh melihat nilainya.
+func canViewRating(b repository.GetBookingByIDRow, callerID int32, callerRole string) bool {
+	return callerRole == "ADMIN" || b.UserId == callerID
+}
+
+func (s *BookingService) checkCanViewRating(ctx context.Context, bookingID, callerID int32, callerRole string) error {
+	b, err := s.q.GetBookingByID(ctx, bookingID)
+	if err != nil {
+		return util.ErrNotFound
+	}
+	if !canViewRating(b, callerID, callerRole) {
+		return util.NewError(403, "rating hanya dapat dilihat admin dan pemberi rating", util.ErrForbidden)
+	}
+	return nil
+}
+
 // GetBookingDriverRating returns the rating submitted for a single booking, or a 404
 // error when the booking has not been rated. Kept lightweight so the FE can poll it
 // to decide between "beri rating" prompt and showing the submitted rating.
-func (s *BookingService) GetBookingDriverRating(ctx context.Context, bookingID int32) (map[string]any, error) {
+// Hanya admin & pemberi rating (pemilik booking) - lainnya 403.
+func (s *BookingService) GetBookingDriverRating(ctx context.Context, bookingID, callerID int32, callerRole string) (map[string]any, error) {
+	if err := s.checkCanViewRating(ctx, bookingID, callerID, callerRole); err != nil {
+		return nil, err
+	}
 	r, err := s.q.GetDriverRatingByBooking(ctx, bookingID)
 	if err != nil {
 		return nil, util.NewError(404, "booking has not been rated", util.ErrNotFound)
@@ -1603,7 +1621,10 @@ func (s *BookingService) GetRoomRatings(ctx context.Context, roomKeeperID int32)
 
 // GetBookingRoomRating returns the room rating submitted for a single booking, or a
 // 404 error when the booking has not been rated - mirrors GetBookingDriverRating.
-func (s *BookingService) GetBookingRoomRating(ctx context.Context, bookingID int32) (map[string]any, error) {
+func (s *BookingService) GetBookingRoomRating(ctx context.Context, bookingID, callerID int32, callerRole string) (map[string]any, error) {
+	if err := s.checkCanViewRating(ctx, bookingID, callerID, callerRole); err != nil {
+		return nil, err
+	}
 	r, err := s.q.GetRoomRatingByBooking(ctx, bookingID)
 	if err != nil {
 		return nil, util.NewError(404, "booking has not been rated", util.ErrNotFound)
@@ -1739,12 +1760,19 @@ func (s *BookingService) GetActivity(ctx context.Context, id int32, callerID int
 	if err != nil {
 		return nil, err
 	}
+	seeRating := canViewRating(b, int32(callerID), callerRole)
 	out := make([]map[string]any, len(rows))
 	for i, r := range rows {
+		desc := nullStr(r.Description)
+		// Deskripsi rating memuat nilai bintang - disembunyikan dari selain
+		// admin & pemberi rating (entri timeline-nya tetap ada).
+		if !seeRating && (r.Action == "RATE_DRIVER" || r.Action == "RATE_ROOM") {
+			desc = nil
+		}
 		out[i] = map[string]any{
 			"id":          r.ID,
 			"action":      r.Action,
-			"description": nullStr(r.Description),
+			"description": desc,
 			"actor":       nullStr(r.UserName),
 			"createdAt":   r.CreatedAt,
 		}

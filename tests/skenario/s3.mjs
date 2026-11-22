@@ -329,9 +329,10 @@ export async function runBatch3() {
   // ── RT ────────────────────────────────────────────────────────────────
   await scenario('RT-01/02/03', async () => {
     const r = await rateDriver(completedVehicle, U.EMPA.token, 5);
+    // Supir TIDAK diberi notifikasi nilai rating (hanya admin & pemberi yang boleh tahu).
     const n = await hasNotif(dST.token, 'DRIVER_RATED', completedVehicle);
     const sum = await api('GET', `/bookings/drivers/${dST.driverId}/ratings`, { token: U.ADM.token });
-    check('RT-01', ok2(r) && n && Number(sum.data?.averageRating ?? sum.data?.average) === 5, `Rating tersimpan, notif supir=${n}, rata-rata=${sum.data?.averageRating ?? sum.data?.average}`);
+    check('RT-01', ok2(r) && !n && Number(sum.data?.averageRating ?? sum.data?.average) === 5, `Rating tersimpan, notif supir=${n} (harus false), rata-rata=${sum.data?.averageRating ?? sum.data?.average}`);
     const r2 = await rateDriver(completedVehicle, U.EMPA.token, 4);
     check('RT-02', r2.status === 409, `Rating kedua → ${r2.status}`);
     const r3a = await rateDriver(completedVehicle, U.EMPB.token);
@@ -353,5 +354,33 @@ export async function runBatch3() {
     const list = await api('GET', `/bookings/room-keepers/${U.RK1.rkId}/ratings`, { token: U.ADM.token });
     const found = (list.data?.ratings ?? []).some((x) => x.ratedBy?.id === U.EMPA.id && x.rating === 5);
     check('RT-06', ok2(r6) && found, `Rating ruangan masuk ringkasan penjaga (${found})`);
+  });
+  await scenario('RT-08', async () => {
+    // Nilai rating hanya untuk admin & pemberi rating (pemilik booking).
+    const st = async (path, token) => (await api('GET', path, { token })).status;
+    const drv = `/bookings/${completedVehicle}/driver-rating`;
+    const room = `/bookings/${roomOngoing}/room-ratings`;
+    const room1 = `/bookings/${roomOngoing}/room-rating`;
+    const s = {
+      drvOwner: await st(drv, U.EMPA.token), drvAdmin: await st(drv, U.ADM.token),
+      drvDriver: await st(drv, dST.token), drvOther: await st(drv, U.EMPB.token),
+      roomOwner: await st(room, U.EMPA.token), roomAdmin: await st(room, U.ADM.token),
+      roomKeeper: await st(room, U.RK1.token), room1Keeper: await st(room1, U.RK1.token),
+      rkListKeeper: await st(`/bookings/room-keepers/${U.RK1.rkId}/ratings`, U.RK1.token),
+      rkListEmp: await st(`/bookings/room-keepers/${U.RK1.rkId}/ratings`, U.EMPA.token),
+    };
+    const actOf = async (id, token) => ((await api('GET', `/bookings/${id}/activity`, { token })).data ?? [])
+      .filter((a) => a.action === 'RATE_DRIVER' || a.action === 'RATE_ROOM');
+    const aDriver = await actOf(completedVehicle, dST.token);
+    const aOwner = await actOf(completedVehicle, U.EMPA.token);
+    const rkNotif = await hasNotif(U.RK1.token, 'ROOM_KEEPER_RATED', roomOngoing);
+    const okStatus = s.drvOwner === 200 && s.drvAdmin === 200 && s.drvDriver === 403 && s.drvOther === 403
+      && s.roomOwner === 200 && s.roomAdmin === 200 && s.roomKeeper === 403 && s.room1Keeper === 403
+      && s.rkListKeeper === 403 && s.rkListEmp === 403;
+    const okActivity = aDriver.length > 0 && aDriver.every((a) => a.description == null)
+      && aOwner.some((a) => /bintang/.test(a.description ?? ''));
+    check('RT-08', okStatus && okActivity && !rkNotif,
+      `Rating: pemilik/admin 200, supir/karyawan lain/penjaga 403, timeline supir tanpa nilai, tanpa notif penjaga`,
+      `Akses ${JSON.stringify(s)}; timeline supir=${JSON.stringify(aDriver.map((a) => a.description))}; timeline pemilik=${JSON.stringify(aOwner.map((a) => a.description))}; notif penjaga=${rkNotif}`);
   });
 }

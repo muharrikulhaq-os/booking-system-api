@@ -68,9 +68,9 @@ func (h *BookingHandler) Register(r fiber.Router) {
 	// Perjalanan yang diikuti sebagai penumpang (harus sebelum /:id).
 	g.Get("/as-passenger", h.PassengerTrips)
 	g.Get("/drivers/:driver_id/ratings", admin, h.GetDriverRatings)
-	// Rating ruangan (sekarang ditujukan ke room keeper, bukan ruangannya)
-	// tetap terbuka ke semua peran (bukan admin-only seperti driver).
-	g.Get("/room-keepers/:room_keeper_id/ratings", h.GetRoomRatings)
+	// Kumpulan rating penjaga ruangan: admin saja (sama seperti supir) - nilai
+	// rating hanya boleh dilihat admin & pemberinya.
+	g.Get("/room-keepers/:room_keeper_id/ratings", admin, h.GetRoomRatings)
 	// Riwayat booking (admin) + ekspor Excel - harus sebelum /:id.
 	g.Get("/history", admin, h.History)
 	g.Get("/history/export", admin, h.ExportHistory)
@@ -362,7 +362,7 @@ func (h *BookingHandler) GetBookingDriverRating(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	data, err := h.svc.GetBookingDriverRating(c.Context(), id)
+	data, err := h.svc.GetBookingDriverRating(c.Context(), id, int32(middleware.GetUserID(c)), middleware.GetUserRole(c))
 	if err != nil {
 		return err
 	}
@@ -391,7 +391,7 @@ func (h *BookingHandler) GetBookingRoomRatings(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	data, err := h.svc.GetBookingRoomRatings(c.Context(), id)
+	data, err := h.svc.GetBookingRoomRatings(c.Context(), id, int32(middleware.GetUserID(c)), middleware.GetUserRole(c))
 	if err != nil {
 		return err
 	}
@@ -417,7 +417,7 @@ func (h *BookingHandler) GetBookingRoomRating(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	data, err := h.svc.GetBookingRoomRating(c.Context(), id)
+	data, err := h.svc.GetBookingRoomRating(c.Context(), id, int32(middleware.GetUserID(c)), middleware.GetUserRole(c))
 	if err != nil {
 		return err
 	}

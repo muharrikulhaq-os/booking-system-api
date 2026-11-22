@@ -224,15 +224,8 @@ func (s *BookingService) RateRoom(ctx context.Context, bookingID int32, req Rate
 		parts = append(parts, name+" "+itoa(int32(in.Rating))+" bintang")
 	}
 	logAudit(ctx, s.q, actor, "RATE_ROOM", "Booking", bookingID, "Penjaga ruangan dinilai: "+strings.Join(parts, ", "))
-	if s.notif != nil {
-		for _, in := range inputs {
-			if k, ok := byID[in.RoomKeeperID]; ok {
-				s.notif.Notify(k.UserID, "ROOM_KEEPER_RATED", "Penilaian diterima",
-					"Anda menerima rating "+itoa(int32(in.Rating))+" bintang · "+roomBookingLabel(b),
-					map[string]any{"bookingId": bookingID})
-			}
-		}
-	}
+	// Penjaga ruangan sengaja TIDAK diberi notifikasi: nilai rating hanya
+	// boleh dilihat admin & pemberinya (lihat canViewRating).
 
 	// Aplikasi versi lama membaca satu objek rating.
 	if legacy {
@@ -247,13 +240,22 @@ func (s *BookingService) RateRoom(ctx context.Context, bookingID int32, req Rate
 			"createdAt":    r.CreatedAt,
 		}, nil
 	}
-	return s.GetBookingRoomRatings(ctx, bookingID)
+	return s.bookingRoomRatings(ctx, bookingID)
+}
+
+// GetBookingRoomRatings: versi terbuka untuk HTTP - hanya admin & pemilik
+// booking (pemberi rating) yang boleh melihat nilainya.
+func (s *BookingService) GetBookingRoomRatings(ctx context.Context, bookingID, callerID int32, callerRole string) (map[string]any, error) {
+	if err := s.checkCanViewRating(ctx, bookingID, callerID, callerRole); err != nil {
+		return nil, err
+	}
+	return s.bookingRoomRatings(ctx, bookingID)
 }
 
 // GetBookingRoomRatings: penjaga ruangan booking ini beserta rating
 // masing-masing (null = belum dinilai). Penjaga yang sudah tidak menjaga
 // ruangan tetapi pernah dinilai di booking ini tetap ditampilkan.
-func (s *BookingService) GetBookingRoomRatings(ctx context.Context, bookingID int32) (map[string]any, error) {
+func (s *BookingService) bookingRoomRatings(ctx context.Context, bookingID int32) (map[string]any, error) {
 	b, err := s.q.GetBookingByID(ctx, bookingID)
 	if err != nil {
 		return nil, util.ErrNotFound
