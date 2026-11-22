@@ -356,13 +356,14 @@ tidak dipilih otomatis untuk booking lain.
 
 | ID | Skenario | Diharapkan | Menu lain ikut berubah |
 |---|---|---|---|
-| RT-01 | EMP-A memberi rating supir 5★ + ulasan pada booking COMPLETED miliknya | Tersimpan; supir dapat notifikasi; rata-rata supir naik | DB, DR (rating), LP (driver) |
+| RT-01 | EMP-A memberi rating supir 5★ + ulasan pada booking COMPLETED miliknya | Tersimpan; supir TIDAK dapat notifikasi (nilai rating rahasia); rata-rata supir naik (terlihat admin) | DB, DR (rating), LP (driver) |
 | RT-02 | Rating kedua kali | Ditolak "sudah dinilai"; panel menampilkan hasil, bukan form kosong | DB |
 | RT-03 | Rating booking belum COMPLETED / bukan pemilik | Ditolak | — |
 | RT-04 | Rating supir pada booking tanpa supir | Ditolak | — |
 | RT-05 | Booking ruangan R2 (tanpa penjaga) | Ditolak 409 - admin wajib memilih penjaga dulu (migrasi 000024) | RG |
 | RT-06 | Rating ruangan R1 | Masuk ringkasan RK-1 | RK |
 | RT-07 | Pengingat rating: booking kendaraan selesai, pemohon login ulang | Prompt/modal rating muncul sekali; bisa ditutup; notifikasi tetap ada | NT |
+| RT-08 | Siapa boleh melihat nilai rating: `GET /bookings/:id/driver-rating`, `/room-rating`, `/room-ratings` oleh pemilik, admin, supir, karyawan lain, penjaga; `/bookings/room-keepers/:id/ratings` oleh penjaga & karyawan; timeline aktivitas dilihat supir | Pemilik (pemberi) & admin 200; supir, karyawan lain, penjaga 403; daftar rating penjaga admin saja; deskripsi `RATE_DRIVER`/`RATE_ROOM` di timeline kosong untuk supir; penjaga tidak dapat notifikasi rating | DR, RK, NT |
 
 ## 15. Maintenance — MT
 
@@ -443,6 +444,7 @@ tidak dipilih otomatis untuk booking lain.
 | VH-09 | Ubah nama/kapasitas kendaraan | Nama baru tampil di booking terkait; sisa kursi di picker ikut berubah | LB, DB, PK |
 | VH-10 | _(dihapus 2026-09-30 — tidak ada lagi baseline/interval servis)_ | — | — |
 | VH-11 | Admin ubah status manual jadi AVAILABLE saat maintenance K2 masih berlangsung | Ditolak 409 — selesaikan maintenance dulu; ubah ke INACTIVE tetap boleh | KD, MT |
+| VH-ODO | Isi BBM @10.500 (km/L 10), lalu admin Koreksi Odometer TURUN ke 9.000 (di bawah bacaan terakhir); isi BBM lagi @9.100; supir mencoba koreksi | Koreksi tanpa alasan 400; koreksi turun 200 → odometer 9.000, baris ADJUSTMENT (hak 0, keluar 0) @9.000, saldo tetap; isi @9.100 diterima dengan jarak 100 km; supir 403 | KD, BBM |
 
 ## 17. Ruangan & penjaga ruangan — RM
 
