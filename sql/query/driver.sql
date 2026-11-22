@@ -22,12 +22,17 @@ SELECT d.*, u.name AS user_name, u."employeeId", u.email,
 FROM drivers d
 JOIN users u ON u.id = d."userId"
 LEFT JOIN (
-    SELECT DISTINCT ON (ab2."assignedDriverId")
-        ab2."assignedDriverId" AS driver_id, v2."plateNumber"
-    FROM bookings ab2
-    JOIN vehicles v2 ON v2.id = ab2."assignedVehicleId"
-    WHERE ab2.status IN ('APPROVED','ONGOING')
-    ORDER BY ab2."assignedDriverId", ab2."startDate" DESC
+    -- Kendaraan yang SEDANG dipegang supir = penugasan terbuka di
+    -- driver_assignments (diselaraskan syncDriverHold: perjalanan berjalan
+    -- dulu, lalu booking APPROVED terawal). Dulu diambil dari booking
+    -- APPROVED/ONGOING dengan tanggal mulai TERJAUH, jadi menu Driver
+    -- menampilkan kendaraan booking masa depan / kosong saat OVERDUE.
+    SELECT DISTINCT ON (da2."driverId")
+        da2."driverId" AS driver_id, v2."plateNumber"
+    FROM driver_assignments da2
+    JOIN vehicles v2 ON v2.id = da2."vehicleId"
+    WHERE da2."releasedAt" IS NULL
+    ORDER BY da2."driverId", da2."assignedAt" DESC
 ) ap ON ap.driver_id = d.id
 WHERE (sqlc.narg(search)::text IS NULL
        OR u.name ILIKE '%' || sqlc.narg(search)::text || '%'
@@ -57,12 +62,17 @@ SELECT d.*, u.name AS user_name, u."employeeId", u.email, u."profilePhoto",
 FROM drivers d
 JOIN users u ON u.id = d."userId"
 LEFT JOIN (
-    SELECT DISTINCT ON (ab2."assignedDriverId")
-        ab2."assignedDriverId" AS driver_id, v2."plateNumber"
-    FROM bookings ab2
-    JOIN vehicles v2 ON v2.id = ab2."assignedVehicleId"
-    WHERE ab2.status IN ('APPROVED','ONGOING')
-    ORDER BY ab2."assignedDriverId", ab2."startDate" DESC
+    -- Kendaraan yang SEDANG dipegang supir = penugasan terbuka di
+    -- driver_assignments (diselaraskan syncDriverHold: perjalanan berjalan
+    -- dulu, lalu booking APPROVED terawal). Dulu diambil dari booking
+    -- APPROVED/ONGOING dengan tanggal mulai TERJAUH, jadi menu Driver
+    -- menampilkan kendaraan booking masa depan / kosong saat OVERDUE.
+    SELECT DISTINCT ON (da2."driverId")
+        da2."driverId" AS driver_id, v2."plateNumber"
+    FROM driver_assignments da2
+    JOIN vehicles v2 ON v2.id = da2."vehicleId"
+    WHERE da2."releasedAt" IS NULL
+    ORDER BY da2."driverId", da2."assignedAt" DESC
 ) ap ON ap.driver_id = d.id
 WHERE d.id = $1 LIMIT 1;
 
