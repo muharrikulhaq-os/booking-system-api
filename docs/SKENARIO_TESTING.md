@@ -217,6 +217,8 @@ tidak dipilih otomatis untuk booking lain.
 | AP-13 | Admin approve dari **mobile** saat admin lain membuka AQ di **web** | Baris hilang dari AQ web tanpa reload | AQ, DS |
 | AP-14 | Booking PENDING tanpa supir (SP-04) di-approve | APPROVED tanpa supir; tombol "Mulai" tidak muncul sampai ditugaskan supir+kendaraan | DB |
 | AP-15 | Riwayat persetujuan setelah approve | Tercatat (siapa, kapan, catatan); riwayat lama diisi ulang migrasi 000015 (✅ B13) | DB, LP |
+| AP-16 | Booking PENDING K2 bentrok dengan booking APPROVED lain → **Alihkan & Setujui** ke DRV-3 + K3 yang kosong (`POST approve` dengan `driverId` + `vehicleId`) | APPROVED dengan DRV-3 + K3 (tanda "Dialihkan dari K2"); DRV-3 memegang K3; pemohon & DRV-3 masing-masing satu notifikasi "disetujui"; timeline ASSIGN + APPROVE. Dulu ditolak "kendaraan ini sudah dipakai booking lain…" karena yang diperiksa K2 lama | LB, DB, AQ, DS, DR, KL, NT |
+| AP-17 | Alihkan & Setujui ke kendaraan/supir pengganti yang **juga bentrok** / nonaktif | Ditolak 409/404; booking tetap PENDING dengan supir & kendaraan semula (penugasan + persetujuan satu transaksi) | — |
 
 ## 6. Alihkan resource (substitute) — SB
 

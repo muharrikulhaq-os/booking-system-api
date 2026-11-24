@@ -74,6 +74,11 @@ type assignChange struct {
 	newDriverName    string
 	// Plat kendaraan tetap supir baru bila BUKAN kendaraan tugas ini.
 	newDriverOwnPlate string
+
+	// approved: penugasan ini bagian dari Alihkan & Setujui (booking PENDING
+	// langsung disetujui) - pemohon & supir menerima kabar persetujuan yang
+	// sekaligus menyebut pengalihannya, bukan dua pesan terpisah.
+	approved bool
 }
 
 type assignNotice struct {
@@ -106,7 +111,11 @@ func (c assignChange) notices() []assignNotice {
 	nv := c.newVehicle.label
 
 	// ── Pemohon ──
+	if c.approved {
+		out = append(out, c.requesterApprovedNotice(vehicleChanged, driverChanged, booking))
+	}
 	switch {
+	case c.approved:
 	case vehicleChanged && driverChanged:
 		out = append(out, assignNotice{c.requesterID, notifBookingReassigned,
 			"Kendaraan & supir dialihkan",
@@ -136,6 +145,16 @@ func (c assignChange) notices() []assignNotice {
 		ownNote = " Kendaraan tetap Anda (" + c.newDriverOwnPlate + ") tidak dipakai di tugas ini."
 	}
 	switch {
+	case c.approved:
+		body := c.newTripLabel + " — disetujui, Anda bertugas."
+		if driverChanged {
+			body += " Anda menggantikan " + c.prevDriverName + "."
+		}
+		if vehicleChanged && c.prevVehicleAssigned && !driverChanged {
+			body += " Mobil dialihkan dari " + c.prevVehicle.label + " ke " + nv + "."
+		}
+		out = append(out, assignNotice{c.newDriverUserID, "NEW_BOOKING", "Booking disetujui",
+			body + ownerNote + ownNote, booking})
 	case newcomer:
 		body := c.newTripLabel + " — Anda ditugaskan."
 		if driverChanged {
@@ -195,6 +214,26 @@ func (c assignChange) notices() []assignNotice {
 	return out
 }
 
+// requesterApprovedNotice: kabar persetujuan untuk pemohon pada Alihkan &
+// Setujui, menyebut kendaraan & supir akhirnya bila ada yang berubah.
+func (c assignChange) requesterApprovedNotice(vehicleChanged, driverChanged bool, data map[string]any) assignNotice {
+	if !vehicleChanged && !driverChanged {
+		return assignNotice{c.requesterID, "BOOKING_APPROVED", "Booking disetujui",
+			"Booking Anda telah disetujui", data}
+	}
+	body := "Booking Anda (" + c.schedule + ") disetujui dan dialihkan"
+	switch {
+	case vehicleChanged && driverChanged:
+		body += " ke " + c.newVehicle.label + " dengan supir " + c.newDriverName + "."
+	case vehicleChanged:
+		body += ": kendaraan dari " + c.prevVehicle.label + " ke " + c.newVehicle.label +
+			". Supir: " + c.newDriverName + "."
+	default:
+		body += ": supir menjadi " + c.newDriverName + ", kendaraan tetap " + c.newVehicle.label + "."
+	}
+	return assignNotice{c.requesterID, "BOOKING_APPROVED", "Booking disetujui & dialihkan", body, data}
+}
+
 // ── Pengumpulan data ────────────────────────────────────────────────────────
 
 func vehicleLabel(name, plate string) string {
@@ -232,7 +271,7 @@ func (s *BookingService) loadVehicleBrief(ctx context.Context, vehicleID int32) 
 // supir yang memegang kendaraan baru SEBELUM penugasan (dibaca sebelum
 // pegangan disinkronkan, karena setelahnya bisa sudah berpindah).
 func (s *BookingService) buildAssignChange(ctx context.Context, before, after repository.GetBookingByIDRow,
-	newDriver repository.GetDriverByIDRow, newVehicleID int32, newVehicleHolder sql.NullInt32) (assignChange, bool) {
+	newDriver repository.GetDriverByIDRow, newVehicleID int32, newVehicleHolder sql.NullInt32, approved bool) (assignChange, bool) {
 	nv, ok := s.loadVehicleBrief(ctx, newVehicleID)
 	if !ok {
 		return assignChange{}, false
@@ -254,6 +293,7 @@ func (s *BookingService) buildAssignChange(ctx context.Context, before, after re
 		newDriverID:     newDriver.ID,
 		newDriverUserID: newDriver.UserId,
 		newDriverName:   newDriver.UserName,
+		approved:        approved,
 	}
 
 	// Kendaraan sebelumnya: yang ditugaskan, atau yang diminta pemohon.
@@ -278,15 +318,23 @@ func (s *BookingService) buildAssignChange(ctx context.Context, before, after re
 
 // notifyAssignment mengirim semua notifikasi satu AssignVehicle.
 func (s *BookingService) notifyAssignment(ctx context.Context, before, after repository.GetBookingByIDRow,
-	newDriver repository.GetDriverByIDRow, newVehicleID int32, newVehicleHolder sql.NullInt32) {
+	newDriver repository.GetDriverByIDRow, newVehicleID int32, newVehicleHolder sql.NullInt32, approved bool) {
 	if s.notif == nil {
 		return
 	}
-	c, ok := s.buildAssignChange(ctx, before, after, newDriver, newVehicleID, newVehicleHolder)
+	c, ok := s.buildAssignChange(ctx, before, after, newDriver, newVehicleID, newVehicleHolder, approved)
 	if !ok {
 		// Data kendaraan gagal dimuat — minimal supir tetap tahu tugasnya.
+		data := map[string]any{"bookingId": after.ID}
+		if approved {
+			s.notif.Notify(after.UserId, "BOOKING_APPROVED", "Booking disetujui",
+				"Booking Anda telah disetujui", data)
+			s.notif.Notify(newDriver.UserId, "NEW_BOOKING", "Booking disetujui",
+				driverTripLabel(after)+" — disetujui, Anda bertugas", data)
+			return
+		}
 		s.notif.Notify(newDriver.UserId, "NEW_BOOKING", "Penugasan kendaraan",
-			bookingLabel(after)+" — Anda ditugaskan", map[string]any{"bookingId": after.ID})
+			bookingLabel(after)+" — Anda ditugaskan", data)
 		return
 	}
 	for _, n := range c.notices() {

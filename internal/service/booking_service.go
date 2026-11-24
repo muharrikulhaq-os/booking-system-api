@@ -48,6 +48,11 @@ type CreateBookingRequest struct {
 
 type ApproveBookingRequest struct {
 	Note string `json:"note"`
+	// Alihkan & Setujui (kendaraan): supir + kendaraan pengganti, diisi
+	// keduanya atau tidak sama sekali. Bila diisi, yang diperiksa pasangan
+	// baru ini - bukan kendaraan/supir lama (lihat approveWithReassign).
+	DriverID  *int32 `json:"driverId,omitempty"`
+	VehicleID *int32 `json:"vehicleId,omitempty"`
 }
 
 type RejectBookingRequest struct {
@@ -832,6 +837,11 @@ func (s *BookingService) Approve(ctx context.Context, id int32, req ApproveBooki
 	if b.Status != repository.BookingStatusPENDING {
 		return ApproveBookingResponse{}, util.ErrBookingNotPending
 	}
+	// Alihkan & Setujui: yang diperiksa pasangan pengganti, bukan resource
+	// lama (yang mungkin justru bentrok/nonaktif - alasan dialihkan).
+	if req.wantsReassign() {
+		return s.approveWithReassign(ctx, b, req, actor)
+	}
 	if err := s.checkResourceBookable(ctx, b.ResourceId); err != nil {
 		return ApproveBookingResponse{}, err
 	}
@@ -1046,60 +1056,14 @@ func (s *BookingService) AssignVehicle(ctx context.Context, id int32, req Assign
 		return nil, util.NewError(400, "assignment only applies to vehicle bookings", util.ErrBadRequest)
 	}
 
-	// Dua flag aktif yang harus sama-sama benar - lihat catatan di
-	// ListAvailableDrivers. Sebelumnya hanya driver.IsActive yang dicek, jadi
-	// supir yang akunnya dinonaktifkan dari menu Pengguna masih bisa ditugaskan.
-	driver, err := s.q.GetDriverByID(ctx, req.DriverID)
-	if err != nil || !driver.IsActive || !driver.UserIsActive {
-		return nil, util.NewError(404, "supir aktif tidak ditemukan", util.ErrNotFound)
-	}
-
-	vehicle, err := s.q.GetVehicleByID(ctx, req.VehicleID)
+	driver, vehicle, err := s.validateAssignment(ctx, b, req.DriverID, req.VehicleID)
 	if err != nil {
-		return nil, util.NewError(404, "vehicle not found", util.ErrNotFound)
-	}
-	// Dulu hanya dicegah UI (dropdown cuma berisi AVAILABLE); kini dropdown
-	// menampilkan semua kendaraan, jadi backend yang menolak (lihat AssignOptions).
-	if vehicle.ResourceStatus == repository.ResourceStatusINACTIVE {
-		return nil, util.NewError(409, "kendaraan ini nonaktif", util.ErrConflict)
-	}
-
-	count, _ := s.q.CheckVehicleConflict(ctx, repository.CheckVehicleConflictParams{
-		AssignedVehicleId: sql.NullInt32{Int32: req.VehicleID, Valid: true},
-		CheckStart:        b.StartDate,
-		CheckEnd:          b.EndDate,
-		ExcludeID:         id,
-	})
-	if count > 0 {
-		return nil, util.NewError(409, "vehicle is already assigned to another booking in this period", util.ErrConflict)
-	}
-	if dc, derr := s.hasDriverConflict(ctx, req.DriverID, b); derr == nil && dc {
-		return nil, util.NewError(409, "supir ini sudah ditugaskan di booking lain yang bentrok jadwalnya", util.ErrConflict)
-	}
-
-	// SPD day-exclusivity - lihat vehicleSpdConflict/driverSpdConflict.
-	// Cek terpisah dari CheckVehicleConflict di atas karena itu jam-presisi
-	// (tidak akan menangkap SPD yang jamnya beda tapi harinya sama).
-	if vc, cerr := s.vehicleSpdConflict(ctx, req.VehicleID, b.BookingType, b.StartDate, b.EndDate, id); cerr == nil && vc {
-		return nil, util.NewError(409, "kendaraan ini sedang bertugas SPD pada tanggal tersebut", util.ErrConflict)
-	}
-	if dc, cerr := s.driverSpdConflict(ctx, req.DriverID, b.BookingType, b.StartDate, b.EndDate, id); cerr == nil && dc {
-		return nil, util.NewError(409, "supir ini sedang bertugas SPD pada tanggal tersebut", util.ErrConflict)
-	}
-
-	// Jadwal maintenance kendaraan pengganti - lihat catatan di Create().
-	if mc, merr := s.q.CheckMaintenanceConflict(ctx, repository.CheckMaintenanceConflictParams{
-		VehicleID: req.VehicleID, CheckStart: b.StartDate, CheckEnd: b.EndDate,
-	}); merr == nil && mc > 0 {
-		return nil, util.NewError(409, "kendaraan ini sedang/akan menjalani maintenance pada tanggal tersebut", util.ErrConflict)
+		return nil, err
 	}
 
 	// Pemegang kendaraan baru SEBELUM penugasan - untuk notifikasi bila
 	// kendaraan tanpa supir tetap (setelah sinkron pegangan sudah berpindah).
-	var newVehicleHolder sql.NullInt32
-	if h, herr := s.q.GetVehicleCurrentAssignment(ctx, req.VehicleID); herr == nil {
-		newVehicleHolder = sql.NullInt32{Int32: h.DriverId, Valid: true}
-	}
+	newVehicleHolder := s.vehicleHolder(ctx, req.VehicleID)
 
 	if err = s.q.AssignVehicleAndUpdateResource(ctx, id, req.DriverID, req.VehicleID, vehicle.ResourceId); err != nil {
 		return nil, err
@@ -1119,7 +1083,7 @@ func (s *BookingService) AssignVehicle(ctx context.Context, id int32, req Assign
 
 	// Pemohon, supir baru, supir yang diganti, dan pemilik mobil masing-masing
 	// mendapat pesan sesuai posisinya - lihat booking_assign_notify.go.
-	s.notifyAssignment(ctx, b, full, driver, vehicle.ID, newVehicleHolder)
+	s.notifyAssignment(ctx, b, full, driver, vehicle.ID, newVehicleHolder, false)
 	if b.AssignedDriverId.Int32 != driver.ID || b.AssignedVehicleId.Int32 != vehicle.ID {
 		title := "Supir & kendaraan ditugaskan"
 		if b.AssignedDriverId.Valid {

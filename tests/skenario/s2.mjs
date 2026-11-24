@@ -46,6 +46,36 @@ export async function runBatch2() {
     const r = await approve(b.data.id);
     check('AP-05', r.status === 409, `Maintenance dijadwalkan setelah booking PENDING → approve ${r.status} "${r.msg}"`);
   });
+  await scenario('AP-16/17', async () => {
+    // Alihkan & Setujui: kendaraan yang diminta bentrok, dialihkan ke
+    // pasangan kosong dalam SATU permintaan approve (bukan approve → assign).
+    const d1 = await newDriver('DRVAP16A'); const d2 = await newDriver('DRVAP16B');
+    const busy = await newVehicle(); const free = await newVehicle();
+    await bookApproved(U.EMPA.token, busy.resourceId, wib(53, 9), wib(53, 12), { driverId: (await newDriver('DRVAP16X')).driverId });
+    const b = await book(U.EMPB.token, busy.resourceId, wib(53, 10), wib(53, 11), { driverId: d1.driverId });
+    const plain = await approve(b.data.id);
+    const r = await api('POST', `/bookings/${b.data.id}/approve`, {
+      token: U.ADM.token, body: { note: 'Kendaraan bentrok', driverId: d2.driverId, vehicleId: free.id },
+    });
+    const g = (await getBooking(b.data.id)).data;
+    const held = heldVehicle(d2.driverId);
+    const nEmp = await hasNotif(U.EMPB.token, 'BOOKING_APPROVED', b.data.id);
+    const nDrv = await hasNotif(d2.token, 'NEW_BOOKING', b.data.id);
+    check('AP-16', plain.status === 409 && ok2(r) && g.status === 'APPROVED' && g.assignedDriver?.id === d2.driverId &&
+      g.resource.id === free.resourceId && g.isReassigned && held === free.id && nEmp && nDrv,
+      `Approve biasa ${plain.status}; alihkan & setujui → APPROVED dengan supir & kendaraan baru, supir memegang=${held === free.id}, notif pemohon=${nEmp}, notif supir=${nDrv}`);
+
+    // Pengganti juga bentrok → ditolak, booking tetap PENDING & tidak berubah.
+    const b2 = await book(U.EMPB.token, busy.resourceId, wib(53, 10), wib(53, 11), { driverId: d1.driverId });
+    const busy2 = await newVehicle();
+    await bookApproved(U.EMPA.token, busy2.resourceId, wib(53, 9), wib(53, 12), { driverId: (await newDriver('DRVAP17X')).driverId });
+    const r2 = await api('POST', `/bookings/${b2.data.id}/approve`, {
+      token: U.ADM.token, body: { driverId: d1.driverId, vehicleId: busy2.id },
+    });
+    const g2 = (await getBooking(b2.data.id)).data;
+    check('AP-17', r2.status === 409 && g2.status === 'PENDING' && g2.resource.id === busy.resourceId,
+      `Pengganti bentrok → ${r2.status}; booking tetap PENDING dengan kendaraan semula`);
+  });
   await scenario('AP-07', async () => {
     const room = await newRoom({ keeperId: U.RK1.rkId });
     const b = await book(U.EMPA.token, room.resourceId, wib(20, 13), wib(20, 14));

@@ -1315,6 +1315,16 @@ Setujui booking.
 }
 ```
 
+**Alihkan & Setujui (booking kendaraan):** kirim juga `driverId` + `vehicleId` (keduanya wajib bila salah satu diisi):
+```json
+{
+  "note": "Kendaraan semula bentrok, dialihkan.",
+  "driverId": 12,
+  "vehicleId": 34
+}
+```
+Yang diperiksa adalah supir & kendaraan **pengganti** (aturan sama dengan `assign-vehicle`: supir aktif, kendaraan tidak nonaktif, tidak bentrok jadwal/SPD/maintenance) — bukan kendaraan/supir lama, yang justru boleh bentrok karena itulah alasan dialihkan. Penugasan + persetujuan ditulis dalam satu transaksi: bila ditolak, booking tetap `PENDING` tanpa perubahan. Response sama dengan approve biasa (+ `isReassigned`/`originalResource` bila kendaraan berganti).
+
 **Response `200`:** *(data booking dengan status `APPROVED`)*
 
 > **Catatan (Soft Warning):** Jika kapasitas mobil tersisa tidak mencukupi untuk jumlah `passengerCount` saat ini, API tidak menolak secara hard-block, tetapi akan me-return properti `"warning"` di dalam response body JSON. Admin berhak untuk melakukan _override_ ini (misalnya nanti mensubstitusi resource).

@@ -247,7 +247,7 @@ func TestNotifyAssignment_LoadsNamesAndOwners(t *testing.T) {
 	after.ResourceId, after.ResourceName = 502, "Innova"
 	after.PlateNumber = sql.NullString{String: "B 2 BB", Valid: true}
 
-	svc.notifyAssignment(context.Background(), before, after, m.drvRows[2], 20, sql.NullInt32{})
+	svc.notifyAssignment(context.Background(), before, after, m.drvRows[2], 20, sql.NullInt32{}, false)
 
 	got := map[int32]repository.CreateNotificationParams{}
 	for _, n := range m.sent {
@@ -305,7 +305,7 @@ func TestNotifyAssignment_HolderTreatedAsOwner(t *testing.T) {
 	after := before
 	after.ResourceId, after.ResourceName, after.AssignedVehicleId = 502, "Innova", fixed(20)
 
-	svc.notifyAssignment(context.Background(), before, after, m.drvRows[1], 20, fixed(3))
+	svc.notifyAssignment(context.Background(), before, after, m.drvRows[1], 20, fixed(3), false)
 
 	var toQ *repository.CreateNotificationParams
 	for i := range m.sent {
@@ -319,7 +319,7 @@ func TestNotifyAssignment_HolderTreatedAsOwner(t *testing.T) {
 
 	// Tanpa pemegang & tanpa supir tetap → tidak ada "pemilik" yang diberi tahu.
 	m.sent = nil
-	svc.notifyAssignment(context.Background(), before, after, m.drvRows[1], 20, sql.NullInt32{})
+	svc.notifyAssignment(context.Background(), before, after, m.drvRows[1], 20, sql.NullInt32{}, false)
 	for _, n := range m.sent {
 		if n.Type == notifVehicleLent {
 			t.Fatalf("tak ada pemilik, tapi ada notifikasi pinjam: %+v", n)
