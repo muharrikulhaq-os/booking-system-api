@@ -121,13 +121,37 @@ func (s *BookingService) History(ctx context.Context, f repository.BookingHistor
 	if err != nil {
 		return nil, 0, err
 	}
+	// Penumpang seluruh baris halaman ini sekaligus (satu query, bukan per baris).
+	ids := make([]int32, len(rows))
+	for i, r := range rows {
+		ids[i] = r.ID
+	}
+	passengers := map[int32][]map[string]any{}
+	if len(ids) > 0 {
+		recs, err := s.q.HistoryPassengers(ctx, ids)
+		if err != nil {
+			return nil, 0, err
+		}
+		for _, rc := range recs {
+			// Values: nama, jenis (Karyawan/Tamu), NIP, departemen, HP, keterangan.
+			passengers[rc.BookingID] = append(passengers[rc.BookingID], map[string]any{
+				"name": str(rc.Values[0]), "isGuest": str(rc.Values[1]) == "Tamu",
+			})
+		}
+	}
 	out := make([]map[string]any, len(rows))
 	for i, r := range rows {
+		ps := passengers[r.ID]
+		if ps == nil {
+			ps = []map[string]any{}
+		}
 		out[i] = map[string]any{
 			"id": r.ID, "status": r.Status, "resourceType": r.ResourceType, "bookingType": r.BookingType,
 			"resourceName": r.ResourceName, "plateNumber": r.PlateNumber,
 			"requester": map[string]any{"name": r.RequesterName, "department": r.Department},
-			"startDate": r.StartDate, "endDate": r.EndDate, "createdAt": r.CreatedAt,
+			"purpose":   r.Purpose, "pickupLocation": r.PickupLocation, "destination": r.Destination,
+			"passengers": ps,
+			"startDate":  r.StartDate, "endDate": r.EndDate, "createdAt": r.CreatedAt,
 			"driverName": r.DriverName, "roomKeepers": r.RoomKeepers,
 			"returnedAt": nullTime(r.ReturnedAt), "completedAt": nullTime(r.CompletedAt),
 		}

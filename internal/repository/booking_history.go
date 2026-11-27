@@ -30,6 +30,7 @@ var BookingHistorySortColumns = map[string]string{
 	"resourceName": "r.name",
 	"bookingType":  `b."bookingType"::text`,
 	"requester":    "u.name",
+	"purpose":      "b.purpose",
 	"handler":      "COALESCE(NULLIF(du.name, ''), rkn.names, '')",
 	"status":       "b.status::text",
 	"createdAt":    `b."createdAt"`,

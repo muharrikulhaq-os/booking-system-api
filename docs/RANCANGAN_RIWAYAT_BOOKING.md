@@ -15,6 +15,7 @@ Status: diterapkan 2026-11-17. Hanya di web, menu Admin → Riwayat Booking (`/b
 ## API
 
 - `GET /bookings/history?from&to&resourceType&bookingType&status=A,B&search&page&limit` mengembalikan daftar berpaginasi, urut jadwal terbaru.
+  - Tiap baris memuat `purpose`, `pickupLocation`, `destination`, dan `passengers` (`[{name, isGuest}]`, selalu array). Penumpang seluruh halaman diambil dengan satu query.
 - `GET /bookings/history/export?…filter sama…&sections=a,b` mengembalikan file `.xlsx` bernama `Riwayat Booking <from> sd <to>.xlsx`.
   - `sections` kosong berarti semua bagian.
   - Maksimal 20.000 booking per ekspor.
