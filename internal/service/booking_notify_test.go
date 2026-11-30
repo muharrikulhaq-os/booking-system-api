@@ -119,7 +119,7 @@ func TestCancel_NotifiesAssignedDriver(t *testing.T) {
 		StartDate:        time.Date(2026, 10, 6, 1, 0, 0, 0, time.UTC),
 	}
 	m, svc := newNotifFixture(b)
-	if _, err := svc.Cancel(context.Background(), 1, AuditActor{UserID: 1}, "ADMIN"); err != nil {
+	if _, err := svc.Cancel(context.Background(), 1, CancelBookingRequest{Note: "rapat diundur"}, AuditActor{UserID: 1}, "ADMIN"); err != nil {
 		t.Fatalf("Cancel: %v", err)
 	}
 	if len(m.sentTo(70)) != 1 {
@@ -130,5 +130,10 @@ func TestCancel_NotifiesAssignedDriver(t *testing.T) {
 	}
 	if !strings.Contains(m.sentTo(70)[0].Body, "Avanza") {
 		t.Errorf("pesan supir tanpa nama kendaraan: %q", m.sentTo(70)[0].Body)
+	}
+	// Alasan pembatalan ikut di notifikasi supir & pemohon.
+	if !strings.Contains(m.sentTo(70)[0].Body, "rapat diundur") ||
+		!strings.Contains(m.sentTo(10)[0].Body, "rapat diundur") {
+		t.Errorf("alasan tidak ikut: supir=%q pemohon=%q", m.sentTo(70)[0].Body, m.sentTo(10)[0].Body)
 	}
 }

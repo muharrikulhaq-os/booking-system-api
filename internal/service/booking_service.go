@@ -55,6 +55,16 @@ type ApproveBookingRequest struct {
 	VehicleID *int32 `json:"vehicleId,omitempty"`
 }
 
+// CancelBookingRequest - alasan pembatalan, tercatat di timeline (audit_logs)
+// dan ikut di notifikasi. Web & mobile >= 1.0.3 mewajibkannya di form.
+//
+// SEMENTARA tidak wajib di API: aplikasi mobile lama (<= 1.0.2) membatalkan
+// tanpa body. TODO: ketatkan (kosong → 400) setelah semua pengguna memakai
+// mobile >= 1.0.3.
+type CancelBookingRequest struct {
+	Note string `json:"note"`
+}
+
 type RejectBookingRequest struct {
 	Note string `json:"note" validate:"required"`
 }
@@ -673,8 +683,9 @@ func (s *BookingService) Create(ctx context.Context, req CreateBookingRequest, a
 	return serializeBookingByID(full), nil
 }
 
-func (s *BookingService) Cancel(ctx context.Context, id int32, actor AuditActor, role string) (map[string]any, error) {
+func (s *BookingService) Cancel(ctx context.Context, id int32, req CancelBookingRequest, actor AuditActor, role string) (map[string]any, error) {
 	userID := int(actor.UserID)
+	note := strings.TrimSpace(req.Note)
 	b, err := s.q.GetBookingByID(ctx, id)
 	if err != nil {
 		return nil, util.ErrNotFound
@@ -714,22 +725,27 @@ func (s *BookingService) Cancel(ctx context.Context, id int32, actor AuditActor,
 	// Pembatalan sebelumnya sama sekali tidak tercatat di audit_logs, padahal
 	// frontend sudah punya entri "Dibatalkan" di timeline - akibatnya booking
 	// yang dibatalkan kelihatan berhenti mendadak tanpa jejak pelakunya.
-	logAudit(ctx, s.q, actor, "CANCEL", "Booking", id, cancelDesc)
+	// Alasan ikut di deskripsi: timeline booking membaca audit_logs.
+	auditNote, reason := ": tanpa alasan", ""
+	if note != "" {
+		auditNote, reason = ": "+note, " Alasan: "+note
+	}
+	logAudit(ctx, s.q, actor, "CANCEL", "Booking", id, cancelDesc+auditNote)
 	// Notifikasi: pembatalan → admin, pemohon (bila dibatalkan admin), dan
 	// supir yang ditugaskan (bila ada).
 	if s.notif != nil {
 		s.notif.NotifyAdmins("BOOKING_CANCELLED", "Booking dibatalkan",
-			cancelDesc, map[string]any{"bookingId": id})
+			cancelDesc+"."+reason, map[string]any{"bookingId": id, "note": note})
 		if byAdmin {
 			s.notif.Notify(b.UserId, "BOOKING_CANCELLED", "Booking dibatalkan",
-				"Booking Anda dibatalkan oleh admin", map[string]any{"bookingId": id})
+				"Booking Anda dibatalkan oleh admin."+reason, map[string]any{"bookingId": id, "note": note})
 		}
 		s.notifyDriver(ctx, b.AssignedDriverId, "BOOKING_CANCELLED", "Booking dibatalkan",
-			bookingLabel(b)+" — dibatalkan, Anda tidak jadi bertugas", id)
+			bookingLabel(b)+" — dibatalkan, Anda tidak jadi bertugas."+reason, id)
 		s.notifyRoomBookingKeepers(ctx, b, "BOOKING_CANCELLED", "Booking ruangan dibatalkan",
-			strings.ToLower(cancelDesc[:1])+cancelDesc[1:], 0)
+			strings.ToLower(cancelDesc[:1])+cancelDesc[1:]+"."+reason, 0)
 		s.notifyPassengers(ctx, id, "BOOKING_CANCELLED", "Perjalanan dibatalkan",
-			"Perjalanan yang Anda ikuti dibatalkan: "+bookingLabel(b)+".")
+			"Perjalanan yang Anda ikuti dibatalkan: "+bookingLabel(b)+"."+reason)
 	}
 	full, _ := s.q.GetBookingByID(ctx, id)
 	return serializeBookingByID(full), nil

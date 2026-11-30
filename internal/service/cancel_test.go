@@ -44,7 +44,7 @@ func TestCancel_OnlyOwnerOrAdmin(t *testing.T) {
 				ID: 1, UserId: ownerID, Status: repository.BookingStatusPENDING,
 			}}
 			svc := &BookingService{q: m}
-			_, err := svc.Cancel(context.Background(), 1, AuditActor{UserID: tc.actorID}, tc.role)
+			_, err := svc.Cancel(context.Background(), 1, CancelBookingRequest{Note: "rapat diundur"}, AuditActor{UserID: tc.actorID}, tc.role)
 			if !errors.Is(err, tc.wantErr) && err != tc.wantErr {
 				t.Errorf("err = %v, want %v", err, tc.wantErr)
 			}
@@ -72,10 +72,24 @@ func TestCancel_ApprovedOnlyAdmin(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			m := &MockQuerier{booking: repository.GetBookingByIDRow{ID: 1, UserId: ownerID, Status: tc.status}}
 			svc := &BookingService{q: m}
-			_, err := svc.Cancel(context.Background(), 1, AuditActor{UserID: tc.actorID}, tc.role)
+			_, err := svc.Cancel(context.Background(), 1, CancelBookingRequest{Note: "rapat diundur"}, AuditActor{UserID: tc.actorID}, tc.role)
 			if !errors.Is(err, tc.wantErr) && err != tc.wantErr {
 				t.Errorf("err = %v, want %v", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+// Sementara: aplikasi mobile lama membatalkan tanpa alasan - tetap diterima
+// (web & mobile baru mewajibkan alasan di form).
+func TestCancel_EmptyNoteStillAllowedForOldApps(t *testing.T) {
+	for _, note := range []string{"", "   "} {
+		m := &MockQuerier{booking: repository.GetBookingByIDRow{
+			ID: 1, UserId: 10, Status: repository.BookingStatusPENDING,
+		}}
+		svc := &BookingService{q: m}
+		if _, err := svc.Cancel(context.Background(), 1, CancelBookingRequest{Note: note}, AuditActor{UserID: 10}, "EMPLOYEE"); err != nil {
+			t.Errorf("note %q: err = %v, want nil", note, err)
+		}
 	}
 }

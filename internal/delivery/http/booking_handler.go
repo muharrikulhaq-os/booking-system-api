@@ -162,7 +162,10 @@ func (h *BookingHandler) Cancel(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	data, err := h.svc.Cancel(c.Context(), id, auditActor(c), middleware.GetUserRole(c))
+	// Body opsional: aplikasi mobile lama membatalkan tanpa body.
+	var req service.CancelBookingRequest
+	_ = c.BodyParser(&req)
+	data, err := h.svc.Cancel(c.Context(), id, req, auditActor(c), middleware.GetUserRole(c))
 	if err != nil {
 		return err
 	}

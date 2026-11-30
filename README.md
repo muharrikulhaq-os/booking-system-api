@@ -1288,9 +1288,21 @@ Ajukan permohonan booking baru.
 ---
 
 ### `PATCH /api/v1/bookings/:id/cancel`
-Batalkan booking (hanya booking milik sendiri yang masih `PENDING`).
+Batalkan booking. Pemohon: booking sendiri yang masih `PENDING`. Admin: `PENDING` atau `APPROVED` (belum dimulai).
 
 **Akses:** User (Auth required)
+
+**Request Body:**
+```json
+{
+  "note": "Rapat diundur ke minggu depan"
+}
+```
+`note` = alasan pembatalan. Web & mobile >= 1.0.3 mewajibkannya di form; API **sementara** masih menerima
+tanpa body (aplikasi mobile lama) dan mencatatnya "tanpa alasan" - akan diwajibkan (`400`) setelah semua
+pengguna memakai mobile >= 1.0.3. Alasan tercatat di timeline
+(`GET /bookings/:id/activity`, aksi `CANCEL`: "Booking dibatalkan oleh pemohon: <alasan>") dan ikut di
+notifikasi ke admin, pemohon (bila dibatalkan admin), supir, penjaga ruangan, dan penumpang.
 
 **Response `200`:**
 ```json
