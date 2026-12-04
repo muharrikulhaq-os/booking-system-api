@@ -1388,7 +1388,10 @@ Ganti resource (mobil/ruangan) pada booking yang masih berstatus **PENDING**. Ad
 ---
 
 ### `POST /api/v1/bookings/:id/assign-vehicle`
-Tugaskan kendaraan dan driver ke booking yang sudah disetujui.
+Tugaskan kendaraan dan driver ke booking yang sudah disetujui - atau **ganti** supir/kendaraan yang sudah
+ditugaskan, selama booking masih `APPROVED` (belum dimulai). Setelah `ONGOING` / `OVERDUE` / `RETURNED` → `409`.
+Saat mengganti: booking gabungan (merge) → `409`; supir & kendaraan sama dengan sekarang → `400`. Timeline mencatat
+"Diganti oleh admin: supir A → B; kendaraan X → Y"; supir lama, supir baru, pemohon, dan penumpang diberi notifikasi.
 
 **Akses:** Admin
 

@@ -1065,11 +1065,26 @@ func (s *BookingService) AssignVehicle(ctx context.Context, id int32, req Assign
 	if err != nil {
 		return nil, util.ErrNotFound
 	}
+	// Tugaskan / GANTI supir & kendaraan hanya selama booking disetujui dan
+	// belum dimulai. Setelah berjalan (ONGOING dst.) tidak bisa diganti.
 	if b.Status != repository.BookingStatusAPPROVED {
-		return nil, util.NewError(409, "only APPROVED bookings can have vehicle assigned", util.ErrForbidden)
+		return nil, util.NewError(409,
+			"supir & kendaraan hanya bisa ditugaskan / diganti saat booking disetujui dan belum dimulai", util.ErrForbidden)
 	}
 	if b.ResourceType != repository.ResourceTypeVEHICLE {
 		return nil, util.NewError(400, "assignment only applies to vehicle bookings", util.ErrBadRequest)
+	}
+	replacing := b.AssignedDriverId.Valid
+	if replacing {
+		// Booking gabungan berbagi supir & kendaraan - mengganti satu booking
+		// saja membuat grupnya tidak sinkron.
+		if merges, _ := s.q.GetBookingMerges(ctx, id); len(merges) > 0 {
+			return nil, util.NewError(409,
+				"booking ini digabung dengan booking lain - supir & kendaraannya tidak bisa diganti sendiri", util.ErrConflict)
+		}
+		if b.AssignedDriverId.Int32 == req.DriverID && b.AssignedVehicleId.Valid && b.AssignedVehicleId.Int32 == req.VehicleID {
+			return nil, util.NewError(400, "supir dan kendaraan sama dengan yang sekarang", util.ErrBadRequest)
+		}
 	}
 
 	driver, vehicle, err := s.validateAssignment(ctx, b, req.DriverID, req.VehicleID)
@@ -1092,6 +1107,18 @@ func (s *BookingService) AssignVehicle(ctx context.Context, id int32, req Assign
 	desc := "Supir dan kendaraan ditugaskan ke booking"
 	if isReassigned {
 		desc = "Kendaraan dialihkan: resource diperbarui dari permintaan awal"
+	}
+	if replacing {
+		// Ganti setelah disetujui: catat apa yang berubah (lama → baru).
+		var changes []string
+		if b.AssignedDriverId.Int32 != driver.ID {
+			changes = append(changes, "supir "+b.DriverName.String+" → "+driver.UserName)
+		}
+		if !b.AssignedVehicleId.Valid || b.AssignedVehicleId.Int32 != vehicle.ID {
+			changes = append(changes, "kendaraan "+vehicleLabel(b.ResourceName, b.PlateNumber.String)+
+				" → "+vehicleLabel(vehicle.ResourceName, vehicle.PlateNumber))
+		}
+		desc = "Diganti oleh admin: " + strings.Join(changes, "; ")
 	}
 	logAudit(ctx, s.q, actor, "ASSIGN", "Booking", id, desc)
 
